@@ -19,11 +19,11 @@ jobs:
           - variant: upstream-0.14.0
             source: 'version = "0.14.0"'
           - variant: fork-before-windows-redraw-patches
-            source: 'git = "https://github.com/schizza/iced.git", rev = "d79c9834"'
+            source: 'git = "https://github.com/schizza/iced.git", rev = "d79c983488251556b2c3bfa50bc014a80b361b0d"'
           - variant: fork-dwmflush-and-updatenow
-            source: 'git = "https://github.com/schizza/iced.git", rev = "2536005f"'
+            source: 'git = "https://github.com/schizza/iced.git", rev = "2536005f6148a1165858960109b67e9610a62e54"'
           - variant: fork-p10-sibling-represent
-            source: 'git = "https://github.com/schizza/iced.git", rev = "c6a9162e"'
+            source: 'git = "https://github.com/schizza/iced.git", rev = "c6a9162ea4e1a8d48ac4b890d67314049333b869"'
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -48,7 +48,7 @@ jobs:
       - name: Select iced source
         shell: bash
         run: |
-          sed -i 's|^iced = .*# ICED_SOURCE$|iced = { ${{ matrix.source }}, features = ["wgpu", "tokio"] }|' Cargo.toml
+          sed -i 's|^iced = .*# ICED_SOURCE.*|iced = { ${{ matrix.source }}, features = ["wgpu", "tokio"] }|' Cargo.toml
           grep '^iced' Cargo.toml
       - name: Build
         run: cargo build
