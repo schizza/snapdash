@@ -1,4 +1,4 @@
-name: diag - windows redraw stall
+name: diag - windows test build without DwmFlush
 
 on:
   push:
@@ -8,71 +8,34 @@ permissions:
   contents: read
 
 jobs:
-  measure:
-    name: ${{ matrix.variant }}
+  test-build:
+    name: snapdash main + iced p10 without DwmFlush
     runs-on: windows-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: upstream-0.14.0
-            source: 'version = "0.14.0"'
-          - variant: fork-p10
-            source: 'git = "https://github.com/schizza/iced.git", rev = "c6a9162ea4e1a8d48ac4b890d67314049333b869"'
-          - variant: fork-p10-no-dwmflush
-            source: 'path = "../iced-src"'
-            patch: patches-no-dwmflush.patch
-          - variant: fork-p10-single-dwmflush
-            source: 'path = "../iced-src"'
-            patch: patches-single-dwmflush.patch
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Is DWM composition live on this runner?
-        shell: pwsh
-        run: |
-          Add-Type -TypeDefinition @"
-          using System;
-          using System.Runtime.InteropServices;
-          public static class Dwm {
-              [DllImport("dwmapi.dll")] public static extern int DwmFlush();
-              [DllImport("dwmapi.dll")] public static extern int DwmIsCompositionEnabled(out bool enabled);
-          }
-          "@
-          $enabled = $false
-          $null = [Dwm]::DwmIsCompositionEnabled([ref]$enabled)
-          "composition_enabled=$enabled"
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          $hr = 0
-          1..30 | ForEach-Object { $hr = [Dwm]::DwmFlush() }
-          "30x DwmFlush took $($sw.ElapsedMilliseconds) ms, last hresult=0x$($hr.ToString('X8'))"
-      - name: Check out and patch the fork
-        if: matrix.patch
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Check out snapdash main and the patched fork
         shell: bash
         run: |
+          git clone --quiet --depth 1 --branch main https://github.com/schizza/snapdash.git ../snapdash-src
           git clone --quiet https://github.com/schizza/iced.git ../iced-src
           git -C ../iced-src checkout --quiet c6a9162ea4e1a8d48ac4b890d67314049333b869
-          git -C ../iced-src apply --ignore-whitespace "$PWD/${{ matrix.patch }}"
+          git -C ../iced-src apply --ignore-whitespace "$PWD/patches-no-dwmflush.patch"
           git -C ../iced-src diff --stat
-      - name: Select iced source
+          sed -i -e 's|^iced = { git = .*|iced = { path = "../iced-src" }|' \
+                 -e 's|^iced_\([a-z_]*\) = { git = .*|iced_\1 = { path = "../iced-src/\1" }|' ../snapdash-src/Cargo.toml
+          git -C ../snapdash-src log --oneline -1
+          sed -n '/patch.crates-io/,/^$/p' ../snapdash-src/Cargo.toml
+      - name: Build release binary
         shell: bash
         run: |
-          sed -i 's|^iced = .*# ICED_SOURCE.*|iced = { ${{ matrix.source }}, features = ["wgpu", "tokio"] }|' Cargo.toml
-          grep '^iced' Cargo.toml
-      - name: Build
-        run: cargo build
-      - name: Measure latency, redraw counts and on-screen freshness
-        shell: powershell
-        run: |
-          ./measure.ps1 | Tee-Object -FilePath results.txt
-          "### ${{ matrix.variant }}", '```', (Get-Content results.txt), '```' | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          cd ../snapdash-src
+          cargo build --release --target x86_64-pc-windows-msvc
+          cp target/x86_64-pc-windows-msvc/release/snapdash.exe "$GITHUB_WORKSPACE/snapdash-test-no-dwmflush.exe"
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: screens-${{ matrix.variant }}
-          path: |
-            screen-*.png
-            stdout-*.txt
-            stderr-*.txt
-            results.txt
+          name: snapdash-windows-test-no-dwmflush
+          path: snapdash-test-no-dwmflush.exe
