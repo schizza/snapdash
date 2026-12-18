@@ -1,0 +1,13 @@
+[package]
+name = "redraw-stall"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# ICED_SOURCE is swapped by the runner script to compare upstream iced
+# against individual commits of the snapdash fork.
+iced = { git = "https://github.com/schizza/iced.git", rev = "c6a9162ea4e1a8d48ac4b890d67314049333b869", features = ["wgpu", "tokio"] } # ICED_SOURCE
+
+[profile.dev]
+opt-level = 1

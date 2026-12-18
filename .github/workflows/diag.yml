@@ -1,0 +1,66 @@
+name: diag - windows redraw stall
+
+on:
+  push:
+    branches: ['diag/**']
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: ${{ matrix.variant }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: upstream-0.14.0
+            source: 'version = "0.14.0"'
+          - variant: fork-before-windows-redraw-patches
+            source: 'git = "https://github.com/schizza/iced.git", rev = "d79c9834"'
+          - variant: fork-dwmflush-and-updatenow
+            source: 'git = "https://github.com/schizza/iced.git", rev = "2536005f"'
+          - variant: fork-p10-sibling-represent
+            source: 'git = "https://github.com/schizza/iced.git", rev = "c6a9162e"'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Is DWM composition live on this runner?
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Dwm {
+              [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+              [DllImport("dwmapi.dll")] public static extern int DwmIsCompositionEnabled(out bool enabled);
+          }
+          "@
+          $enabled = $false
+          $null = [Dwm]::DwmIsCompositionEnabled([ref]$enabled)
+          "composition_enabled=$enabled"
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $hr = 0
+          1..30 | ForEach-Object { $hr = [Dwm]::DwmFlush() }
+          "30x DwmFlush took $($sw.ElapsedMilliseconds) ms, last hresult=0x$($hr.ToString('X8'))"
+      - name: Select iced source
+        shell: bash
+        run: |
+          sed -i 's|^iced = .*# ICED_SOURCE$|iced = { ${{ matrix.source }}, features = ["wgpu", "tokio"] }|' Cargo.toml
+          grep '^iced' Cargo.toml
+      - name: Build
+        run: cargo build
+      - name: Measure event-loop latency vs window count
+        shell: bash
+        run: |
+          for n in 1 4 8 16 24; do
+            STALL_WINDOWS=$n ./target/debug/redraw-stall.exe 2>&1 | grep -a RESULT || echo "RESULT windows=$n verdict=no_output"
+          done | tee results.txt
+          {
+            echo "### ${{ matrix.variant }}"
+            echo '```'
+            cat results.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
