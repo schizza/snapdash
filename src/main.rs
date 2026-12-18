@@ -6,11 +6,12 @@
 //! late each message reaches `update` - the event-loop latency a user feels
 //! as "cannot click, cannot drag".
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use iced::widget::{container, text};
-use iced::{Element, Length, Size, Subscription, Task, window};
+use iced::{Color, Element, Length, Size, Subscription, Task, window};
 
 const TICK: Duration = Duration::from_millis(50);
 const WARMUP_TICKS: usize = 10;
@@ -18,6 +19,11 @@ const MEASURED_TICKS: usize = 40;
 const WATCHDOG: Duration = Duration::from_secs(90);
 
 static STATS: Mutex<Stats> = Mutex::new(Stats::new());
+
+/// How many `RedrawRequested` events each window really received. Counted
+/// inside the subscription filter and never turned into a message, so the
+/// counting itself cannot cause further redraws.
+static REDRAWS: Mutex<Option<HashMap<window::Id, u32>>> = Mutex::new(None);
 
 struct Stats {
     latencies_ms: Vec<f64>,
@@ -44,14 +50,23 @@ impl Stats {
 
         let lat_max = max(&self.latencies_ms);
         let int_max = max(&self.intervals_ms);
+        let redraws = REDRAWS.lock().unwrap();
+        let counts: Vec<u32> = redraws
+            .as_ref()
+            .map(|m| m.values().copied().collect())
+            .unwrap_or_default();
         println!(
             "RESULT windows={windows} ticks={} interval_p50_ms={:.1} interval_max_ms={:.1} \
-             latency_p50_ms={:.1} latency_max_ms={:.1} verdict={verdict}",
+             latency_p50_ms={:.1} latency_max_ms={:.1} windows_redrawn={} redraws_min={} \
+             redraws_max={} verdict={verdict}",
             self.intervals_ms.len(),
             median(&mut self.intervals_ms),
             int_max,
             median(&mut self.latencies_ms),
             lat_max,
+            counts.len(),
+            counts.iter().min().copied().unwrap_or(0),
+            counts.iter().max().copied().unwrap_or(0),
         );
     }
 }
@@ -62,6 +77,10 @@ struct App {
     seen_ticks: usize,
     last_tick: Option<Instant>,
     counter: u64,
+    /// Set by the very last message the app ever handles. Every window
+    /// turns green on it, and nothing arrives afterwards to cover for a
+    /// window that missed that one redraw.
+    done: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -84,8 +103,8 @@ fn boot() -> (App, Task<Message>) {
         let (_id, open) = window::open(window::Settings {
             size: Size::new(180.0, 90.0),
             position: window::Position::Specific(iced::Point::new(
-                20.0 + 190.0 * (i % 6) as f32,
-                40.0 + 100.0 * (i / 6) as f32,
+                10.0 + 190.0 * (i % 5) as f32,
+                40.0 + 100.0 * (i / 5) as f32,
             )),
             decorations: false,
             transparent: true,
@@ -102,6 +121,7 @@ fn boot() -> (App, Task<Message>) {
             seen_ticks: 0,
             last_tick: None,
             counter: 0,
+            done: false,
         },
         Task::batch(opens),
     )
@@ -132,8 +152,9 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
             app.last_tick = Some(now);
 
             if app.seen_ticks >= WARMUP_TICKS + MEASURED_TICKS {
+                app.done = true;
                 STATS.lock().unwrap().report(app.wanted, "completed");
-                return iced::exit();
+                println!("FINAL_STATE_SET");
             }
             Task::none()
         }
@@ -141,18 +162,40 @@ fn update(app: &mut App, message: Message) -> Task<Message> {
 }
 
 fn view(app: &App, _id: window::Id) -> Element<'_, Message> {
+    let background = if app.done {
+        Color::from_rgb8(0, 200, 0)
+    } else {
+        Color::from_rgb8(60, 60, 60)
+    };
+
     container(text(format!("tick {}", app.counter)).size(20))
         .width(Length::Fill)
         .height(Length::Fill)
         .center(Length::Fill)
+        .style(move |_| container::Style::default().background(background))
         .into()
 }
 
 fn subscription(app: &App) -> Subscription<Message> {
-    if app.opened < app.wanted {
-        return Subscription::none();
+    let redraw_counter = iced::event::listen_raw(|event, _status, id| {
+        if let iced::Event::Window(window::Event::RedrawRequested(_)) = event {
+            *REDRAWS
+                .lock()
+                .unwrap()
+                .get_or_insert_with(HashMap::new)
+                .entry(id)
+                .or_insert(0) += 1;
+        }
+        None
+    });
+
+    if app.opened < app.wanted || app.done {
+        return redraw_counter;
     }
-    iced::time::every(TICK).map(Message::Tick)
+    Subscription::batch([
+        redraw_counter,
+        iced::time::every(TICK).map(Message::Tick),
+    ])
 }
 
 fn main() -> iced::Result {

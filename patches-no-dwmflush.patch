@@ -1,0 +1,36 @@
+diff --git a/winit/src/lib.rs b/winit/src/lib.rs
+index 31911f78..7c1e2920 100644
+--- a/winit/src/lib.rs
++++ b/winit/src/lib.rs
+@@ -1304,9 +1304,6 @@ async fn run_instance<P>(
+                             || window.raw.pre_present_notify(),
+                         ) {
+                             Ok(()) => {
+-                                #[cfg(target_os = "windows")]
+-                                crate::window::flush_windows_compositor();
+-
+                                 present_span.finish();
+                             }
+                             Err(error) => match error {
+@@ -1442,8 +1439,6 @@ async fn run_instance<P>(
+                                     || extra_window.raw.pre_present_notify(),
+                                 ) {
+                                     Ok(()) => {
+-                                        crate::window::flush_windows_compositor();
+-
+                                         present_span.finish();
+                                     }
+                                     Err(error) => match error {
+diff --git a/winit/src/window.rs b/winit/src/window.rs
+index f430135f..47a97c06 100644
+--- a/winit/src/window.rs
++++ b/winit/src/window.rs
+@@ -33,7 +33,7 @@ pub(crate) fn request_raw_redraw(window: &winit::window::Window) {
+ }
+ 
+ #[cfg(target_os = "windows")]
+-#[allow(unsafe_code)]
++#[allow(unsafe_code, dead_code)]
+ pub(crate) fn flush_windows_compositor() {
+     unsafe {
+         let _ = windows::Win32::Graphics::Dwm::DwmFlush();
